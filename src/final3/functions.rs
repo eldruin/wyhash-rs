@@ -45,10 +45,19 @@ pub fn wyhash_core(bytes: &[u8], seed: u64, secret: [u64; 4]) -> (u64, u64, u64)
     let mut seed = seed;
     let length = bytes.len();
     if length <= 16 {
-        if length >= 4 {
-            a = read32(bytes) << 32 | read32(&bytes[((length >> 3) << 2)..]);
-            b = read32(&bytes[(length - 4)..]) << 32
-                | read32(&bytes[(length - 4 - ((length >> 3) << 2))..]);
+        if length >= 8 {
+            if length == 16 {
+                a = (read32(bytes) << 32) | read32(&bytes[8..]);
+                b = (read32(&bytes[12..]) << 32) | read32(&bytes[4..]);
+            } else {
+                a = read64(bytes).rotate_left(32);
+                b = read64(&bytes[(length - 8)..]);
+            }
+        } else if length >= 4 {
+            let lo = read32(bytes);
+            let hi = read32(&bytes[(length - 4)..]);
+            a = (lo << 32) | lo;
+            b = (hi << 32) | hi;
         } else if length > 0 {
             a = read_up_to_24(bytes);
         }
@@ -57,32 +66,29 @@ pub fn wyhash_core(bytes: &[u8], seed: u64, secret: [u64; 4]) -> (u64, u64, u64)
         if length > 48 {
             let mut see1 = seed;
             let mut see2 = seed;
-            while rest.len() > 48 {
-                let (chunk, tail) = rest.split_at(48);
-                seed = wymum(
-                    read64(&chunk[0..8]) ^ secret[1],
-                    read64(&chunk[8..16]) ^ seed,
-                );
+            let mut chunks = bytes[..(length - 1)].chunks_exact(48);
+            for chunk in &mut chunks {
+                seed = wymum(read64(chunk) ^ secret[1], read64(&chunk[8..]) ^ seed);
                 see1 = wymum(
-                    read64(&chunk[16..24]) ^ secret[2],
-                    read64(&chunk[24..32]) ^ see1,
+                    read64(&chunk[16..]) ^ secret[2],
+                    read64(&chunk[24..]) ^ see1,
                 );
                 see2 = wymum(
-                    read64(&chunk[32..40]) ^ secret[3],
-                    read64(&chunk[40..48]) ^ see2,
+                    read64(&chunk[32..]) ^ secret[3],
+                    read64(&chunk[40..]) ^ see2,
                 );
-                rest = tail;
             }
             seed ^= see1 ^ see2;
+            let rem_len = chunks.remainder().len() + 1;
+            rest = &bytes[(length - rem_len)..];
         }
 
-        while rest.len() > 16 {
-            let (chunk, tail) = rest.split_at(16);
-            seed = wymum(
-                read64(&chunk[0..8]) ^ secret[1],
-                read64(&chunk[8..16]) ^ seed,
-            );
-            rest = tail;
+        if rest.len() > 16 {
+            seed = wymum(read64(rest) ^ secret[1], read64(&rest[8..]) ^ seed);
+            rest = &rest[16..];
+            if rest.len() > 16 {
+                seed = wymum(read64(rest) ^ secret[1], read64(&rest[8..]) ^ seed);
+            }
         }
 
         a = read64(&bytes[(length - 16)..]);
@@ -136,13 +142,31 @@ pub fn wyrng(seed: &mut u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::make_secret;
+    use super::{make_secret, wyhash};
+    use crate::final3::WyHash;
+    use core::hash::Hasher;
 
     #[test]
     fn generates_secret_with_32_ones() {
         let secret = make_secret(0);
         for s in &secret {
             assert_eq!(32, s.count_ones());
+        }
+    }
+
+    #[test]
+    fn wyhash_matches_hasher_across_chunk_boundaries() {
+        let secret = make_secret(0);
+        let mut data = [0_u8; 256];
+        for (i, byte) in data.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        for len in 0..=data.len() {
+            let slice = &data[..len];
+            let seed = len as u64;
+            let mut hasher = WyHash::new(seed, secret);
+            hasher.write(slice);
+            assert_eq!(wyhash(slice, seed, secret), hasher.finish());
         }
     }
 }

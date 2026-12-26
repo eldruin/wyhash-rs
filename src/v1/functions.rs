@@ -25,7 +25,7 @@ pub fn read32(data: &[u8]) -> u64 {
 
 #[inline]
 fn read64_swapped(data: &[u8]) -> u64 {
-    (read32(data) << 32) | read32(&data[4..])
+    read64(data).rotate_left(32)
 }
 
 #[inline]
