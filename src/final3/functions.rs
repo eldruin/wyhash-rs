@@ -53,37 +53,36 @@ pub fn wyhash_core(bytes: &[u8], seed: u64, secret: [u64; 4]) -> (u64, u64, u64)
             a = read_up_to_24(bytes);
         }
     } else {
-        let mut index = length;
-        let mut start = 0;
+        let mut rest = bytes;
         if length > 48 {
             let mut see1 = seed;
             let mut see2 = seed;
-            while index > 48 {
+            while rest.len() > 48 {
+                let (chunk, tail) = rest.split_at(48);
                 seed = wymum(
-                    read64(&bytes[start..]) ^ secret[1],
-                    read64(&bytes[start + 8..]) ^ seed,
+                    read64(&chunk[0..8]) ^ secret[1],
+                    read64(&chunk[8..16]) ^ seed,
                 );
                 see1 = wymum(
-                    read64(&bytes[start + 16..]) ^ secret[2],
-                    read64(&bytes[start + 24..]) ^ see1,
+                    read64(&chunk[16..24]) ^ secret[2],
+                    read64(&chunk[24..32]) ^ see1,
                 );
                 see2 = wymum(
-                    read64(&bytes[start + 32..]) ^ secret[3],
-                    read64(&bytes[start + 40..]) ^ see2,
+                    read64(&chunk[32..40]) ^ secret[3],
+                    read64(&chunk[40..48]) ^ see2,
                 );
-                index -= 48;
-                start += 48;
+                rest = tail;
             }
             seed ^= see1 ^ see2;
         }
 
-        while index > 16 {
+        while rest.len() > 16 {
+            let (chunk, tail) = rest.split_at(16);
             seed = wymum(
-                read64(&bytes[start..]) ^ secret[1],
-                read64(&bytes[start + 8..]) ^ seed,
+                read64(&chunk[0..8]) ^ secret[1],
+                read64(&chunk[8..16]) ^ seed,
             );
-            index -= 16;
-            start += 16
+            rest = tail;
         }
 
         a = read64(&bytes[(length - 16)..]);
